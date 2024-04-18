@@ -1,0 +1,17 @@
+*.o
+*~
+Makefile
+autom4te.cache/
+bin_to_c
+config.guess
+config.h
+config.h.in
+config.log
+config.status
+config.sub
+configure
+install-sh
+load_z80.c
+rom48.c
+spectkey.c
+xspect
