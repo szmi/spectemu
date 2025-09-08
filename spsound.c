@@ -883,9 +883,6 @@ static void write_buf(void)
                 retry_count++;
                 continue;
             } else if(frames_written == -EPIPE) {
-                sprintf(msgbuf, "ALSA buffer underrun, recovering...");
-                put_msg(msgbuf);
-
                 int err = snd_pcm_recover(alsa_handle, frames_written, 0);
                 if(err < 0) {
                     sprintf(msgbuf, "ALSA recovery failed: %s", snd_strerror(err));
