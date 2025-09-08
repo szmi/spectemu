@@ -38,6 +38,9 @@
 /* Define if sound driver is IRIX */
 #undef IRIX_SOUND
 
+/* Define if sound driver is PortAudio */
+#undef PORTAUDIO_SOUND
+
 /* Define if you want to use PC speaker sound */
 #undef PCSPEAKER_SOUND
 

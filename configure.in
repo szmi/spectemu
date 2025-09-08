@@ -220,6 +220,7 @@ aulibs=
 AC_CHECK_HEADER(sys/soundcard.h, oss=yes, oss=no)
 AC_CHECK_HEADER(sys/audioio.h, sunss=yes, sunss=no)
 AC_CHECK_HEADER(dmedia/audio.h, irixss=yes, irixss=no)
+AC_CHECK_HEADER(portaudio.h, portaudio=yes, portaudio=no)
 if test "$sunss" = yes; then
   AC_CACHE_CHECK([for definitions in sys/audioio.h], szm_cv_defines_sys_audioio,
   [AC_EGREP_CPP(sun_audioio_header, 
@@ -234,7 +235,11 @@ if test "$sunss" = yes; then
   fi
 fi
 
-if test "$oss" = yes; then
+if test "$portaudio" = yes; then
+   AC_DEFINE(HAVE_SOUND)
+   AC_DEFINE(PORTAUDIO_SOUND)
+   aulibs=-lportaudio
+elif test "$oss" = yes; then
    AC_DEFINE(HAVE_SOUND)
    AC_DEFINE(OSS_SOUND)
 elif test "$sunss" = yes; then

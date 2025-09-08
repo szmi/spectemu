@@ -53,9 +53,6 @@ int sound_dsp_setfrag = 1;
 #include <sys/types.h>
 #include <sys/time.h>
 
-static int snd;
-
-static int sample_size = 8;
 static int channels = 1;
 
 #define SKIPTIME 5000
@@ -76,6 +73,10 @@ static int last_not_played;
 static int sndstate = SPS_CLOSED;
 
 static byte open_buf[TMNUM];
+
+#if defined(OSS_SOUND) || defined(SUN_SOUND)
+static int snd;
+static int sample_size = 8;
 
 static void close_snd(int normal);
 
@@ -168,6 +169,103 @@ static void write_generic(int numsam)
         }
     }
 }
+#endif /* defined(OSS_SOUND) || defined(SUN_SOUND) */
+
+/* PortAudio support */
+
+#ifdef PORTAUDIO_SOUND
+
+#include <portaudio.h>
+
+static PaStream *stream;
+
+static void close_snd(int normal)
+{
+	if(sndstate >= SPS_OPENED) {
+		if (normal)
+			Pa_StopStream(stream);
+		else
+			Pa_AbortStream(stream);
+
+		Pa_CloseStream(stream);
+		Pa_Terminate();
+	}
+
+	sound_avail = 0;
+	sndstate = SPS_CLOSED;
+	opent = 0;
+}
+
+static void open_snd(void)
+{
+	PaStreamParameters param = {};
+	PaError err;
+	int i;
+
+	if (!sound_sample_rate)
+		sound_sample_rate = 15625;
+
+	err = Pa_Initialize();
+	if (err != paNoError)
+		goto error;
+
+	param.device = Pa_GetDefaultOutputDevice();
+	if (param.device == paNoDevice) {
+		sprintf(msgbuf, "portaudio: no device found");
+		Pa_Terminate();
+		return;
+	}
+	param.channelCount = channels;
+	param.sampleFormat = paUInt8;
+	param.suggestedLatency = Pa_GetDeviceInfo(param.device)->defaultLowOutputLatency;
+
+	err = Pa_OpenStream(&stream, NULL, &param, sound_sample_rate, 0, paNoFlag, NULL, NULL);
+	if (err != paNoError)
+		goto terminate;
+
+	err = Pa_StartStream(stream);
+	if (err != paNoError)
+		goto closestream;
+
+	for (i = 0; i < TMNUM / 2; i++)
+		open_buf[i] = 128;
+
+	err = Pa_WriteStream(stream, open_buf, TMNUM / 2);
+	if (err != paNoError)
+		goto closestream;
+
+	sndstate = SPS_OPENED;
+	sound_avail = 1;
+	autocloset = time(NULL);
+	last_not_played = 1;
+	return;
+
+closestream:
+	Pa_CloseStream(stream);
+terminate:
+	Pa_Terminate();
+error:
+	sprintf(msgbuf, "portaudio opening: %s", Pa_GetErrorText(err));
+	put_msg(msgbuf);
+}
+
+static void write_buf(void)
+{
+	PaError err;
+
+	err = Pa_WriteStream(stream, sp_sound_buf, TMNUM);
+	if (err != paNoError) {
+		sprintf(msgbuf, "portaudio writing: %s", Pa_GetErrorText(err));
+		close_snd(0);
+	}
+}
+
+void setbufsize(void)
+{
+}
+
+#endif /* PORTAUDIO_SOUND */
+
 
 
 /* -------- Open Sound System support -------- */
