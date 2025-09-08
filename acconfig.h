@@ -41,6 +41,9 @@
 /* Define if sound driver is PortAudio */
 #undef PORTAUDIO_SOUND
 
+/* Define if sound driver is ALSA */
+#undef ALSA_SOUND
+
 /* Define if you want to use PC speaker sound */
 #undef PCSPEAKER_SOUND
 

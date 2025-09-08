@@ -660,6 +660,275 @@ void setbufsize(void)
 
 #endif /* IRIX_SOUND */
 
+/* -------- ALSA support -------- */
+
+#ifdef ALSA_SOUND
+
+#include <alsa/asoundlib.h>
+
+static snd_pcm_t *alsa_handle = NULL;
+static snd_pcm_uframes_t alsa_period_size;
+static snd_pcm_uframes_t alsa_buffer_size;
+
+static void close_snd(int normal)
+{
+    if(alsa_handle) {
+        if(normal) {
+            snd_pcm_drain(alsa_handle);
+        } else {
+            snd_pcm_drop(alsa_handle);
+        }
+        snd_pcm_close(alsa_handle);
+        alsa_handle = NULL;
+    }
+
+    sound_avail = 0;
+    sndstate = SPS_CLOSED;
+    opent = 0;
+}
+
+static void open_snd(void)
+{
+    snd_pcm_hw_params_t *hw_params;
+    snd_pcm_sw_params_t *sw_params;
+    int err;
+    unsigned int rate;
+    int i;
+
+    if(sound_dev_name == NULL)
+        sound_dev_name = make_string(sound_dev_name, "default");
+
+    if(!sound_sample_rate) sound_sample_rate = 15625;
+
+    if(sndstate >= SPS_OPENED || sndstate <= SPS_NONEXIST) return;
+
+    err = snd_pcm_open(&alsa_handle, sound_dev_name, SND_PCM_STREAM_PLAYBACK, SND_PCM_NONBLOCK);
+    if(err < 0) {
+        if(sndstate <= SPS_CLOSED || err != -EBUSY) {
+            sprintf(msgbuf, "Could not open ALSA device '%s': %s",
+                    sound_dev_name, snd_strerror(err));
+            put_msg(msgbuf);
+        }
+
+        if(err == -EBUSY) sndstate = SPS_BUSY;
+        else sndstate = SPS_NONEXIST;
+
+        opent = time(NULL);
+        return;
+    }
+
+    err = snd_pcm_hw_params_malloc(&hw_params);
+    if(err < 0) {
+        sprintf(msgbuf, "Cannot allocate hardware parameter structure: %s", snd_strerror(err));
+        put_msg(msgbuf);
+        close_snd(0);
+        return;
+    }
+
+    err = snd_pcm_hw_params_any(alsa_handle, hw_params);
+    if(err < 0) {
+        sprintf(msgbuf, "Cannot initialize hardware parameter structure: %s", snd_strerror(err));
+        put_msg(msgbuf);
+        snd_pcm_hw_params_free(hw_params);
+        close_snd(0);
+        return;
+    }
+
+    err = snd_pcm_hw_params_set_access(alsa_handle, hw_params, SND_PCM_ACCESS_RW_INTERLEAVED);
+    if(err < 0) {
+        sprintf(msgbuf, "Cannot set access type: %s", snd_strerror(err));
+        put_msg(msgbuf);
+        snd_pcm_hw_params_free(hw_params);
+        close_snd(0);
+        return;
+    }
+
+    err = snd_pcm_hw_params_set_format(alsa_handle, hw_params, SND_PCM_FORMAT_U8);
+    if(err < 0) {
+        sprintf(msgbuf, "Cannot set sample format: %s", snd_strerror(err));
+        put_msg(msgbuf);
+        snd_pcm_hw_params_free(hw_params);
+        close_snd(0);
+        return;
+    }
+
+    rate = sound_sample_rate;
+    err = snd_pcm_hw_params_set_rate_near(alsa_handle, hw_params, &rate, 0);
+    if(err < 0) {
+        sprintf(msgbuf, "Cannot set sample rate: %s", snd_strerror(err));
+        put_msg(msgbuf);
+        snd_pcm_hw_params_free(hw_params);
+        close_snd(0);
+        return;
+    }
+    sound_sample_rate = rate;
+
+    err = snd_pcm_hw_params_set_channels(alsa_handle, hw_params, channels);
+    if(err < 0) {
+        sprintf(msgbuf, "Cannot set channel count: %s", snd_strerror(err));
+        put_msg(msgbuf);
+        snd_pcm_hw_params_free(hw_params);
+        close_snd(0);
+        return;
+    }
+
+    alsa_buffer_size = bufframes * (TMNUM / 2);
+    err = snd_pcm_hw_params_set_buffer_size_near(alsa_handle, hw_params, &alsa_buffer_size);
+    if(err < 0) {
+        sprintf(msgbuf, "Cannot set buffer size: %s", snd_strerror(err));
+        put_msg(msgbuf);
+        snd_pcm_hw_params_free(hw_params);
+        close_snd(0);
+        return;
+    }
+
+    alsa_period_size = alsa_buffer_size / 4;
+    err = snd_pcm_hw_params_set_period_size_near(alsa_handle, hw_params, &alsa_period_size, 0);
+    if(err < 0) {
+        sprintf(msgbuf, "Cannot set period size: %s", snd_strerror(err));
+        put_msg(msgbuf);
+        snd_pcm_hw_params_free(hw_params);
+        close_snd(0);
+        return;
+    }
+
+    err = snd_pcm_hw_params(alsa_handle, hw_params);
+    if(err < 0) {
+        sprintf(msgbuf, "Cannot set parameters: %s", snd_strerror(err));
+        put_msg(msgbuf);
+        snd_pcm_hw_params_free(hw_params);
+        close_snd(0);
+        return;
+    }
+
+    snd_pcm_hw_params_free(hw_params);
+
+    err = snd_pcm_sw_params_malloc(&sw_params);
+    if(err < 0) {
+        sprintf(msgbuf, "Cannot allocate software parameters structure: %s", snd_strerror(err));
+        put_msg(msgbuf);
+        close_snd(0);
+        return;
+    }
+
+    err = snd_pcm_sw_params_current(alsa_handle, sw_params);
+    if(err < 0) {
+        sprintf(msgbuf, "Cannot initialize software parameters structure: %s", snd_strerror(err));
+        put_msg(msgbuf);
+        snd_pcm_sw_params_free(sw_params);
+        close_snd(0);
+        return;
+    }
+
+    err = snd_pcm_sw_params_set_start_threshold(alsa_handle, sw_params, alsa_period_size);
+    if(err < 0) {
+        sprintf(msgbuf, "Cannot set start threshold: %s", snd_strerror(err));
+        put_msg(msgbuf);
+        snd_pcm_sw_params_free(sw_params);
+        close_snd(0);
+        return;
+    }
+
+    err = snd_pcm_sw_params(alsa_handle, sw_params);
+    if(err < 0) {
+        sprintf(msgbuf, "Cannot set software parameters: %s", snd_strerror(err));
+        put_msg(msgbuf);
+        snd_pcm_sw_params_free(sw_params);
+        close_snd(0);
+        return;
+    }
+
+    snd_pcm_sw_params_free(sw_params);
+
+    err = snd_pcm_prepare(alsa_handle);
+    if(err < 0) {
+        sprintf(msgbuf, "Cannot prepare audio interface for use: %s", snd_strerror(err));
+        put_msg(msgbuf);
+        close_snd(0);
+        return;
+    }
+
+    for(i = 0; i < TMNUM / 2; i++)
+        open_buf[i] = 128;
+
+    err = snd_pcm_writei(alsa_handle, open_buf, TMNUM / 2);
+    if(err < 0) {
+        sprintf(msgbuf, "Initial write failed: %s", snd_strerror(err));
+        put_msg(msgbuf);
+        close_snd(0);
+        return;
+    }
+
+    sndstate = SPS_OPENED;
+    sound_avail = 1;
+    autocloset = time(NULL);
+    last_not_played = 1;
+}
+
+static void write_buf(void)
+{
+    snd_pcm_sframes_t frames_written;
+    int frames_to_write = TMNUM;
+    int retry_count = 0;
+
+    while(frames_to_write > 0 && retry_count < 10) {
+        frames_written = snd_pcm_writei(alsa_handle, sp_sound_buf + (TMNUM - frames_to_write), frames_to_write);
+
+        if(frames_written < 0) {
+            if(frames_written == -EAGAIN) {
+                struct timeval waittv;
+                waittv.tv_sec = 0;
+                waittv.tv_usec = SKIPTIME;
+                select(0, NULL, NULL, NULL, &waittv);
+                retry_count++;
+                continue;
+            } else if(frames_written == -EPIPE) {
+                sprintf(msgbuf, "ALSA buffer underrun, recovering...");
+                put_msg(msgbuf);
+
+                int err = snd_pcm_recover(alsa_handle, frames_written, 0);
+                if(err < 0) {
+                    sprintf(msgbuf, "ALSA recovery failed: %s", snd_strerror(err));
+                    put_msg(msgbuf);
+                    close_snd(0);
+                    return;
+                }
+                retry_count++;
+                continue;
+            } else {
+                sprintf(msgbuf, "ALSA write error: %s", snd_strerror(frames_written));
+                put_msg(msgbuf);
+                close_snd(0);
+                return;
+            }
+        }
+
+        frames_to_write -= frames_written;
+        retry_count = 0;
+    }
+
+    if(frames_to_write > 0) {
+        sprintf(msgbuf, "ALSA write incomplete after retries");
+        put_msg(msgbuf);
+        close_snd(0);
+    }
+}
+
+void setbufsize(void)
+{
+    struct timeval waittv;
+
+    close_snd(1);
+
+    waittv.tv_sec = 0;
+    waittv.tv_usec = 100000;
+    select(0, NULL, NULL, NULL, &waittv);
+
+    open_snd();
+}
+
+#endif /* ALSA_SOUND */
+
 
 
 void init_spect_sound(void)
